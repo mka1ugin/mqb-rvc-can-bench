@@ -466,13 +466,27 @@ class Esp20:
 
 
 # ---------------------------------------------------------------------------
-# ESP_10 (0x116) — opendbc: период 200 мс, XOR всегда 0xAC
+# ESP_10 (0x116 / 278) — Gateway, ~200 мс, DLC 8, Intel LE
+# vw_mqb_2010.dbc (opendbc) — НЕ путать с раскладками, где QBit по 2 бита
+# и нет Fahrtrichtung (на живой трассе MQB они дают мусор в Wegimpuls):
+#   b0       ESP_10_CRC
+#   b1.0-3   ESP_10_BZ (counter 0..15)
+#   b1.4-7   ESP_QBit_Wegimpuls_VL/VR/HL/HR  — по 1 биту @12..15 (0=норма)
+#   @16:10   ESP_Wegimpuls_VL   (0..1000, круговой)
+#   @26:10   ESP_Wegimpuls_VR
+#   @36:10   ESP_Wegimpuls_HL
+#   @46:10   ESP_Wegimpuls_HR
+#   @56:2    ESP_VL_Fahrtrichtung (0..3; 3=Init в простое)
+#   @58:2    ESP_VR_Fahrtrichtung
+#   @60:2    ESP_HL_Fahrtrichtung
+#   @62:2    ESP_HR_Fahrtrichtung
+# CRC: E2E Profile 2, DataID[BZ] всегда 0xAC (восстановлено из switch_modes)
 # ---------------------------------------------------------------------------
 
 ESP10_ID = 0x116
 ESP10_PERIOD_S = 0.2
 ESP10_XOR = 0xAC
-# Стоянка / view02: импульсы 0, HR=4, направление 3 (Init) на все колёса
+# Стоянка / view02: VL/VR/HL=0, HR=4, Fahrtrichtung=3 (Init) на все колёса
 ESP10_WEGIMPULS_HR_BENCH = 4
 ESP10_FAHRTRICHTUNG_INIT = 3
 
@@ -497,7 +511,7 @@ def encode_esp10(
     qbit_hl: int = 0,
     qbit_hr: int = 0,
 ) -> bytes:
-    """ESP_10: Wegimpuls / Fahrtrichtung + CRC."""
+    """ESP_10 по vw_mqb DBC + CRC (DataID=0xAC)."""
     data = bytearray(8)
     can_put_bits(data, 8, 4, counter)
     can_put_bits(data, 12, 1, qbit_vl)

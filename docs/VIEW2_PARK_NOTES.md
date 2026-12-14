@@ -34,14 +34,18 @@
 
 `BR_Reifenumfang`: `b6_hi = (mm & 0xF) << 4`, `b7 = mm >> 4`.
 
-### ESP_10 (`0x116`) — стендовые поля
+### ESP_10 (`0x116`) — Intel LE, DLC 8 (~200 мс)
 
-| Сигнал | Значение |
-|--------|----------|
-| Wegimpuls VL/VR/HL | 0 |
-| Wegimpuls HR | 4 |
-| Fahrtrichtung ×4 | 3 (Init) |
-| XOR CRC | всегда `0xAC` |
+Раскладка **vw_mqb_2010.dbc** (opendbc). Частые «сводки» с QBit по 2 бита и без
+`Fahrtrichtung` на живой MQB-трассе дают неверный Wegimpuls — не использовать.
+
+| Поле | Старт:длина | Стенд |
+|------|-------------|-------|
+| ESP_10_CRC | 0:8 | CRC8H2F, DataID всегда `0xAC` |
+| ESP_10_BZ | 8:4 | 0…15 |
+| QBit Wegimpuls VL/VR/HL/HR | 12/13/14/15 :1 | 0 (норма) |
+| Wegimpuls VL / VR / HL / HR | 16/26/36/46 :10 | 0 / 0 / 0 / 4 |
+| Fahrtrichtung VL/VR/HL/HR | 56/58/60/62 :2 | 3 (Init) |
 
 ## Как нашли
 
