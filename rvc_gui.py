@@ -75,18 +75,25 @@ class CanWorker:
             self._thread.join(timeout=1.5)
         self._thread = None
         if self.bus is not None:
-            try:
-                send(self.bus, ASG_ID, bap_display_off())
-            except Exception:
-                pass
-            try:
-                self.bus.shutdown()
-            except Exception:
-                pass
-            self.bus = None
+            with self._lock:
+                try:
+                    self._tx(ASG_ID, bap_display_off())
+                except Exception:
+                    pass
+                try:
+                    self.bus.shutdown()
+                except Exception:
+                    pass
+                self.bus = None
         self.status = "отключено"
         self.last_da = "-"
         self.last_e2 = "-"
+
+    def _tx(self, arb: int, data: bytes) -> None:
+        """Отправка только под self._lock (один писатель на SLCAN)."""
+        if self.bus is None:
+            return
+        send(self.bus, arb, data)
 
     def start_camera(self, mode: str) -> None:
         if self.bus is None:
@@ -97,58 +104,60 @@ class CanWorker:
         self._pic_sent = (None, None, None)
         self.active = False
         self.status = "handshake…"
-        send(self.bus, ASG_ID, bap_get_config())
+        with self._lock:
+            self._tx(ASG_ID, bap_get_config())
         time.sleep(0.2)
-        send(self.bus, ASG_ID, bap_get_all())
+        with self._lock:
+            self._tx(ASG_ID, bap_get_all())
         time.sleep(0.45)
         t_end = time.perf_counter() + 0.5
         while time.perf_counter() < t_end:
-            send(self.bus, 0x3C0, self.alive.frame())
-            send(self.bus, 0x3DB, DB_OFF)
-            if mode == "pdc":
-                send(self.bus, 0x497, PH_OFF)
-            send(self.bus, 0x3DA, signed_to_3da(0))
+            with self._lock:
+                self._tx(0x3C0, self.alive.frame())
+                self._tx(0x3DB, DB_OFF)
+                if mode == "pdc":
+                    self._tx(0x497, PH_OFF)
+                self._tx(0x3DA, signed_to_3da(0))
             time.sleep(0.05)
         self._next_da = 0.0
         self.active = True
-        self._push_picture(force=True)
         self.status = f"активно ({self._mode_ru.get(mode, mode)})"
 
     def set_picture(self, brightness: int, contrast: int, color: int) -> None:
+        # Только состояние — TX делает фоновый цикл (не из Tkinter).
         self.brightness = clamp_picture(brightness)
         self.contrast = clamp_picture(contrast)
         self.color = clamp_picture(color)
-        if self.active:
-            self._push_picture()
-
-    def _push_picture(self, force: bool = False) -> None:
-        if self.bus is None or not self.active:
-            return
-        cur = (self.brightness, self.contrast, self.color)
-        if not force and cur == self._pic_sent:
-            return
-        send(self.bus, ASG_ID, bap_setget_brightness(self.brightness))
-        send(self.bus, ASG_ID, bap_setget_contrast(self.contrast))
-        send(self.bus, ASG_ID, bap_setget_color(self.color))
-        self._pic_sent = cur
 
     def stop_camera(self) -> None:
         self.active = False
-        if self.bus is not None:
+        with self._lock:
             try:
-                send(self.bus, ASG_ID, bap_display_off())
+                self._tx(ASG_ID, bap_display_off())
             except Exception:
                 pass
         self.status = "подключено (камера выкл)" if self.bus else "отключено"
 
     def set_view(self, view: int) -> None:
         self.view = view & 0xFF
-        if self.active and self.bus is not None:
-            send(self.bus, ASG_ID, bap_setget_display(self.view))
-            self._next_da = time.perf_counter() + 0.5
+        self._next_da = 0.0  # сразу в следующем тике цикла
 
     def set_steer(self, signed_tenths: int) -> None:
         self.steer = int(signed_tenths)
+
+    def _flush_picture(self) -> None:
+        cur = (self.brightness, self.contrast, self.color)
+        if cur == self._pic_sent:
+            return
+        prev = self._pic_sent
+        b, c, col = cur
+        if prev[0] is None or b != prev[0]:
+            self._tx(ASG_ID, bap_setget_brightness(b))
+        if prev[1] is None or c != prev[1]:
+            self._tx(ASG_ID, bap_setget_contrast(c))
+        if prev[2] is None or col != prev[2]:
+            self._tx(ASG_ID, bap_setget_color(col))
+        self._pic_sent = cur
 
     def _loop(self) -> None:
         while not self._stop.is_set():
@@ -167,20 +176,21 @@ class CanWorker:
 
                 now = time.perf_counter()
                 with self._lock:
-                    send(self.bus, 0x3C0, self.alive.frame())
+                    self._tx(0x3C0, self.alive.frame())
                     if self.mode == "reverse":
-                        send(self.bus, 0x3DB, DB_ON)
+                        self._tx(0x3DB, DB_ON)
                     else:
-                        send(self.bus, 0x3DB, DB_OFF)
-                        send(self.bus, 0x497, PH_ON)
-                    send(self.bus, 0x3DA, signed_to_3da(self.steer))
+                        self._tx(0x3DB, DB_OFF)
+                        self._tx(0x497, PH_ON)
+                    self._tx(0x3DA, signed_to_3da(self.steer))
                     if now >= self._next_da:
-                        send(self.bus, ASG_ID, bap_setget_display(self.view))
+                        self._tx(ASG_ID, bap_setget_display(self.view))
                         self._next_da = now + 0.5
+                    self._flush_picture()
                 time.sleep(0.05)
             except Exception as exc:
-                self.status = f"ошибка: {exc}"
-                self.active = False
+                # Кратковременный таймаут SLCAN — не рвём сессию
+                self.status = f"ошибка TX: {exc}"
                 time.sleep(0.2)
 
 
