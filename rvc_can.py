@@ -14,6 +14,17 @@ DB_OFF = bytes.fromhex("4080000004100154")  # Gateway_72, задний ход В
 DB_ON = bytes.fromhex("4080000244100154")  # Gateway_72, задний ход ВКЛ
 PH_OFF = bytes.fromhex("0000000074460060")  # Parkhilfe_01 idle
 PH_ON = bytes.fromhex("0200430174460068")  # Parkhilfe_01 PDC активен
+# Вариант из full_startup (чуть другие биты в байтах 0/2) — для эксперимента PLA
+PH_PLA = bytes.fromhex("0200470174460068")
+
+# Сопутствующие кадры из switch_modes / minimize, пока открыт ракурс 2 (параллельная)
+# 0x3DA byte7 в машине при view 02 = 0x04 (не 0x02)
+DA_BYTE7_PARK = 0x04
+# Gateway_73 (0x3DC): в трассе меняется только data[2]; берём частый payload
+DC_PARK = bytes.fromhex("0088401002050002")
+# Частый соседний ID в minimize вокруг Parkhilfe
+ID663_PARK = bytes.fromhex("6028200E0DC22C04")
+ID65A_PARK = bytes.fromhex("0000030800003C40")
 
 # Индекс UI → последний байт VPS_Display SetGet 22 DA 11 01 01 xx
 VIEWS = (
