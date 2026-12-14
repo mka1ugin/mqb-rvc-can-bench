@@ -106,8 +106,14 @@ def main() -> int:
     ap.add_argument(
         "--hold-after",
         type=float,
-        default=15.0,
-        help="после реплея держать последний SetGet view2, сек",
+        default=30.0,
+        help="после реплея сколько секунд держать картинку",
+    )
+    ap.add_argument(
+        "--hold-slice",
+        type=float,
+        default=3.0,
+        help="для hold: зациклить последние N секунд трассы (живой трафик, не голый SetGet)",
     )
     ap.add_argument(
         "--warmup",
@@ -246,16 +252,39 @@ def main() -> int:
                     print(f"TX err: {exc}", flush=True)
                     time.sleep(0.05)
 
-        if args.hold_after > 0:
+        if args.hold_after > 0 and rows:
+            # Голый SetGet без циклических ID → снова Process stopped.
+            # Держим, зацикливая хвост трассы (живые payload/CRC/счётчики).
+            t_end_trace = rows[-1][0]
+            slice_t0 = max(0.0, t_end_trace - max(args.hold_slice, 0.2))
+            slice_rows = [(t - slice_t0, a, d) for t, a, d in rows if t >= slice_t0]
+            # На всякий случай периодически вбиваем view2
+            slice_rows.append((slice_rows[-1][0] + 0.05, ASG_ID, bytes([0x22, 0xDA, 0x11, 0x01, 0x01, VIEW2])))
             print(
-                f"hold view2 {args.hold_after:.0f}s "
-                f"(tx={state['n_tx']} view2_setget={state['n_v2']})",
+                f"hold {args.hold_after:.0f}s: loop last {args.hold_slice:.1f}s "
+                f"({len(slice_rows)} frames)  "
+                f"prior tx={state['n_tx']} view2_setget={state['n_v2']}",
                 flush=True,
             )
-            end = time.perf_counter() + args.hold_after
-            while time.perf_counter() < end:
-                send(bus, ASG_ID, bytes([0x22, 0xDA, 0x11, 0x01, 0x01, VIEW2]))
-                time.sleep(0.5)
+            hold_deadline = time.perf_counter() + args.hold_after
+            while time.perf_counter() < hold_deadline:
+                t_wall0 = time.perf_counter()
+                for t_rel, arb, data in slice_rows:
+                    if time.perf_counter() >= hold_deadline:
+                        break
+                    payload = force_view2(arb, data)
+                    if payload is None:
+                        continue
+                    target = t_rel / max(args.speed, 1e-6)
+                    delay = target - (time.perf_counter() - t_wall0)
+                    if delay > 0:
+                        time.sleep(min(delay, hold_deadline - time.perf_counter()))
+                    try:
+                        send(bus, arb, payload)
+                        state["n_tx"] += 1
+                    except Exception as exc:
+                        print(f"TX err: {exc}", flush=True)
+                        time.sleep(0.05)
 
         print(
             f"done DA={state['da']} E2={state['e2']} "
