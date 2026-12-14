@@ -18,14 +18,20 @@ from rvc_can import (
     DB_ON,
     PH_OFF,
     PH_ON,
+    PIC_RAW_DEFAULT,
     VIEWS,
     Alive3C0,
     bap_display_off,
     bap_get_all,
     bap_get_config,
+    bap_setget_brightness,
+    bap_setget_color,
+    bap_setget_contrast,
     bap_setget_display,
+    raw_to_ui_percent,
     send,
     signed_to_3da,
+    ui_percent_to_raw,
 )
 
 
@@ -42,6 +48,11 @@ class CanWorker:
         self.active = False
         self.view = 0x01
         self.steer = 0  # signed 0.1 deg
+        # Picture: bus raw 0x1E..0x46 (UI maps 0..100)
+        self.brightness = PIC_RAW_DEFAULT
+        self.contrast = PIC_RAW_DEFAULT
+        self.color = PIC_RAW_DEFAULT
+        self._pic_sent = (None, None, None)
         self.last_da = "-"
         self.last_e2 = "-"
         self.status = "disconnected"
@@ -81,6 +92,7 @@ class CanWorker:
         self.mode = mode
         self.view = 0x01
         self.steer = 0
+        self._pic_sent = (None, None, None)
         self.active = False
         self.status = "handshake…"
         send(self.bus, ASG_ID, bap_get_config())
@@ -97,7 +109,26 @@ class CanWorker:
             time.sleep(0.05)
         self._next_da = 0.0
         self.active = True
+        self._push_picture(force=True)
         self.status = f"active ({mode})"
+
+    def set_picture(self, brightness: int, contrast: int, color: int) -> None:
+        self.brightness = int(brightness) & 0xFF
+        self.contrast = int(contrast) & 0xFF
+        self.color = int(color) & 0xFF
+        if self.active:
+            self._push_picture()
+
+    def _push_picture(self, force: bool = False) -> None:
+        if self.bus is None or not self.active:
+            return
+        cur = (self.brightness, self.contrast, self.color)
+        if not force and cur == self._pic_sent:
+            return
+        send(self.bus, ASG_ID, bap_setget_brightness(self.brightness))
+        send(self.bus, ASG_ID, bap_setget_contrast(self.contrast))
+        send(self.bus, ASG_ID, bap_setget_color(self.color))
+        self._pic_sent = cur
 
     def stop_camera(self) -> None:
         self.active = False
@@ -221,8 +252,37 @@ class App(tk.Tk):
         ttk.Label(frm_steer, text="left ←").grid(row=2, column=0, sticky="w", padx=4)
         ttk.Label(frm_steer, text="→ right").grid(row=2, column=1, sticky="e", padx=4)
 
+        frm_pic = ttk.LabelFrame(self, text="Picture (BAP Color / Contrast / Brightness)")
+        frm_pic.grid(row=4, column=0, sticky="ew", **pad)
+        self.pic_scales: list[ttk.Scale] = []
+        self.pic_labels: dict[str, ttk.Label] = {}
+        mid = raw_to_ui_percent(PIC_RAW_DEFAULT)
+        for row, key, title in (
+            (0, "color", "Color"),
+            (1, "contrast", "Contrast"),
+            (2, "brightness", "Brightness"),
+        ):
+            ttk.Label(frm_pic, text=title, width=10).grid(
+                row=row, column=0, sticky="w", padx=4, pady=2
+            )
+            lbl = ttk.Label(frm_pic, text=f"{mid}%", width=5)
+            lbl.grid(row=row, column=2, sticky="e", padx=4)
+            self.pic_labels[key] = lbl
+            scl = ttk.Scale(
+                frm_pic,
+                from_=0,
+                to=100,
+                orient="horizontal",
+                length=340,
+                command=lambda _v, k=key: self.on_picture(k),
+            )
+            scl.set(mid)
+            scl.grid(row=row, column=1, sticky="ew", padx=4, pady=2)
+            self.pic_scales.append(scl)
+        frm_pic.columnconfigure(1, weight=1)
+
         frm_st = ttk.LabelFrame(self, text="Status")
-        frm_st.grid(row=4, column=0, sticky="ew", **pad)
+        frm_st.grid(row=5, column=0, sticky="ew", **pad)
         self.lbl_status = ttk.Label(frm_st, text="disconnected")
         self.lbl_status.grid(row=0, column=0, sticky="w", padx=4, pady=2)
         self.lbl_bap = ttk.Label(frm_st, text="DA=-  E2=-")
@@ -247,6 +307,8 @@ class App(tk.Tk):
         for b in self.view_btns:
             b.configure(state=state)
         self.scl_steer.configure(state=state)
+        for s in self.pic_scales:
+            s.configure(state=state)
 
     def toggle_conn(self) -> None:
         if self.worker.bus is not None:
@@ -312,6 +374,19 @@ class App(tk.Tk):
     def center_steer(self) -> None:
         self.scl_steer.set(0)
         self.on_steer(0)
+
+    def on_picture(self, _key: str | None = None) -> None:
+        vals = [int(float(s.get())) for s in self.pic_scales]
+        # order: color, contrast, brightness
+        for key, pct in zip(("color", "contrast", "brightness"), vals):
+            self.pic_labels[key].configure(text=f"{pct}%")
+        if not self.worker.active:
+            return
+        self.worker.set_picture(
+            brightness=ui_percent_to_raw(vals[2]),
+            contrast=ui_percent_to_raw(vals[1]),
+            color=ui_percent_to_raw(vals[0]),
+        )
 
     def _poll_status(self) -> None:
         self.lbl_status.configure(text=self.worker.status)

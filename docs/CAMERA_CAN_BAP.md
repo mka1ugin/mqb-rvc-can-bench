@@ -14,6 +14,7 @@ Complete reference for bringing up an MQB rear-view camera on the bench: wiring,
 6. [Session start (handshake)](#6-session-start-handshake)
 7. [Video activation](#7-video-activation)
 8. [View modes](#8-view-modes)
+8a. [Picture: color / contrast / brightness](#8a-picture-color--contrast--brightness)
 9. [Dynamic guidelines & steering](#9-dynamic-guidelines--steering)
 10. [Keep-alive frames](#10-keep-alive-frames)
 11. [Using the software](#11-using-the-software)
@@ -273,6 +274,26 @@ stateDiagram-v2
 
 ---
 
+## 8a. Picture: color / contrast / brightness
+
+With the session active, the ASG writes three fixed 2-byte properties (plus the usual 2-byte BAP header):
+
+| Control | FCT | SetGet (MIB → cam) | Status (cam → MIB) |
+|---------|-----|--------------------|--------------------|
+| Color | `0x17` | `22 D7 VV 00` | `42 D7 VV 01` |
+| Contrast | `0x18` | `22 D8 VV 00` | `42 D8 VV 01` |
+| Brightness | `0x19` | `22 D9 VV 00` | `42 D9 VV 01` |
+
+`VV` is a single raw byte on the bus. UI ends **0% / 100%** correspond to **`0x1E` / `0x46`** (30 / 70 decimal). Mid-scale is about **`0x32`**. Linear map used by the GUI:
+
+```text
+raw = 0x1E + round((0x46 - 0x1E) * percent / 100)
+```
+
+Example: brightness 50% → `22 D9 32 00` → camera answers `42 D9 32 01` (typically within ~20 ms).
+
+> The trailing `00` / `01` nibble pair is always seen that way in captures; treat `01` on the Status as “camera echoed the value”, not a universal success code for every BAP property.
+
 ## 9. Dynamic guidelines & steering
 
 Guidelines track **steering** carried in **`0x3DA` Gateway_71** (100 ms class message in vehicle docs).
@@ -348,6 +369,7 @@ about every **500 ms** so the session does not go stale if heartbeats are sparse
 | Start camera | Handshake + assert trigger + DA 11 |
 | View 1–4 | SetGet view byte |
 | Steering slider | Update `0x3DA` each TX cycle |
+| Color / Contrast / Brightness | SetGet `D7` / `D8` / `D9` when sliders move |
 | Status DA / E2 | Last camera BAP statuses |
 
 ### CLI — `activate_video.py`

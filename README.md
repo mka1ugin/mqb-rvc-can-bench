@@ -20,7 +20,7 @@ A small Windows-friendly toolkit that **emulates the car side** (MIB ASG + a few
 
 | Tool | Role |
 |------|------|
-| `rvc_gui.py` | GUI: COM port, Reverse / PDC start, 4 views, steering slider |
+| `rvc_gui.py` | GUI: COM port, Reverse / PDC start, 4 views, steering + picture sliders |
 | `activate_video.py` | Headless CLI activation |
 | `rvc_can.py` | Shared IDs, BAP helpers, angle encoding |
 
