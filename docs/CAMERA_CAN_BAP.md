@@ -241,7 +241,7 @@ sequenceDiagram
 | `parkhilfe01(...)` → `PH_ON`/`OFF` | Parkhilfe_01 (PQ KMatrix): `PH_Systemzustand`, display, тон/громкость |
 | `encode_esp10` / `Esp10` | ESP_10: Wegimpuls / Fahrtrichtung + CRC XOR=`0xAC` |
 | `encode_esp20` / `Esp20` | ESP_20: Zaehnezahl / Reifenumfang / … + CRC XOR-таблица |
-| `Alive3C0` | Klemmen_Status_01: LE-счётчик, хвост `03 00` |
+| `Alive3C0` / `encode_klemmen` | Klemmen_Status_01: CRC + counter + `KL_S\|KL_15` |
 | `signed_to_3da` | Gateway_71: угол руля |
 
 **Parkhilfe PDC ON:** `PH_Systemzustand=2` (Anlage_man_akt), `PH_Display_Kundenwunsch=3` (авто) → byte7 `…68`; idle → `…60`.
@@ -361,14 +361,25 @@ data[6] = (word >> 8) & 0xFF
 
 | Кадр | Когда |
 |------|-------|
-| `0x3C0` Alive3C0 | всегда |
+| `0x3C0` Klemmen_Status_01 | всегда (`Alive3C0` / `encode_klemmen`) |
 | `0x3DB` / `0x497` | reverse ON **или** PDC ON |
 | `0x3DA` | угол руля |
 | BAP `SetGet` вида | ~ каждые 500 мс |
 | BAP картинка | при изменении ползунков |
 | `0x65D` / `0x116` | **только вид 2** |
 
-Без бегущего счётчика на `0x3C0` камера часто принимает триггер на миг, потом падает в `DA 10` / SysState `00 01`.
+### `0x3C0` Klemmen_Status_01 (DLC 4, ~100 мс в авто)
+
+| Байт | Поле | Стенд |
+|------|------|-------|
+| 0 | CRC8H2F | XOR-паддинг `0xC3` (opendbc) |
+| 1 | Alive counter | младшие 4 бита 0…15 |
+| 2 | Флаги клемм | `KL_S\|KL_15` = `0x03` (ключ + зажигание) |
+| 3 | Резерв | `0x00` |
+
+Биты byte2: bit0=`ZAS_Kl_S`, bit1=`ZAS_Kl_15`, bit2=`ZAS_Kl_X`, bit3=`ZAS_Kl_50`.
+
+Без живого `0x3C0` камера часто принимает триггер на миг, потом падает в `DA 10` / SysState `00 01`.
 
 ---
 

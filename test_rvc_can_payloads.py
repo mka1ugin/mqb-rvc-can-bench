@@ -6,6 +6,9 @@ from __future__ import annotations
 from rvc_can import (
     DB_OFF,
     DB_ON,
+    KL_15,
+    KL_BENCH_ON,
+    KL_S,
     PH_OFF,
     PH_ON,
     Alive3C0,
@@ -22,7 +25,9 @@ from rvc_can import (
     can_get_bits,
     encode_esp10,
     encode_esp20,
+    encode_klemmen,
     gateway72,
+    klemmen_checksum,
     parkhilfe01,
 )
 
@@ -69,9 +74,19 @@ def test_esp10() -> None:
     assert can_get_bits(encode_esp10(counter=0), 56, 2) == 3
 
 
-def test_alive() -> None:
-    a = Alive3C0(0x0600)
-    assert a.frame() == bytes([0x00, 0x07, 0x03, 0x00])
+def test_klemmen() -> None:
+    assert KL_BENCH_ON == (KL_S | KL_15) == 0x03
+    # Кадры из switch_modes
+    assert encode_klemmen(counter=0) == bytes.fromhex("74000300")
+    assert encode_klemmen(counter=1) == bytes.fromhex("c1010300")
+    assert encode_klemmen(counter=7) == bytes.fromhex("0e070300")
+    f = encode_klemmen(counter=8)
+    assert f[0] == klemmen_checksum(f)
+    assert f[1] & 0x0F == 8
+    assert f[2] == 0x03
+    a = Alive3C0(0)
+    assert a.frame() == bytes.fromhex("74000300")
+    assert a.frame() == bytes.fromhex("c1010300")
 
 
 if __name__ == "__main__":
@@ -80,5 +95,5 @@ if __name__ == "__main__":
     test_parkhilfe()
     test_esp20()
     test_esp10()
-    test_alive()
+    test_klemmen()
     print("ok")

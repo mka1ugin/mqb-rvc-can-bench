@@ -61,7 +61,7 @@ python test_rvc_can_payloads.py
 
 | Часть | CAN ID | Зачем |
 |-------|--------|-------|
-| Keep-alive | `0x3C0` Klemmen_Status_01 | Счётчик («зажигание / клеммы» живы) |
+| Keep-alive | `0x3C0` Klemmen_Status_01 | CRC + counter + Kl_S/Kl_15 (`0x03`) |
 | Триггер R | `0x3DB` Gateway_72 | Задний ход → камера предлагает дисплей |
 | Триггер PDC | `0x497` Parkhilfe_01 | `PH_Systemzustand` man → то же без R |
 | Дисплей / виды | `0x17330B00` BAP ASG | `SetGet VPS_Display` = `22 DA 11 01 01 xx` |

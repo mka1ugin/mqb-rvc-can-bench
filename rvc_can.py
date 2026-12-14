@@ -296,22 +296,7 @@ PH_ON = parkhilfe01(
 
 
 # ---------------------------------------------------------------------------
-# Klemmen_Status_01 (0x3C0)
-# ---------------------------------------------------------------------------
-
-class Alive3C0:
-    """Klemmen_Status_01: 16-бит LE-счётчик + байты 2..3 = 03 00 (стенд)."""
-
-    def __init__(self, start: int = 0x0600) -> None:
-        self.ctr = start
-
-    def frame(self) -> bytes:
-        self.ctr = (self.ctr + 0x100) & 0xFFFF
-        return bytes([self.ctr & 0xFF, self.ctr >> 8, 0x03, 0x00])
-
-
-# ---------------------------------------------------------------------------
-# VW MQB CRC8H2F
+# VW MQB CRC8H2F (opendbc volkswagen_mqb_checksum)
 # ---------------------------------------------------------------------------
 
 def _crc8h2f_table() -> list[int]:
@@ -338,6 +323,56 @@ def vw_mqb_checksum(data: bytes | bytearray, xor_table: tuple[int, ...] | int) -
     crc ^= pad
     crc = _CRC8H2F[crc]
     return crc ^ 0xFF
+
+
+# ---------------------------------------------------------------------------
+# Klemmen_Status_01 (0x3C0) — Gateway/BCM, ~100 мс, DLC 4
+# byte0 CRC, byte1 counter 0…15, byte2 флаги клемм, byte3 резерв
+# XOR-паддинг CRC всегда 0xC3 (opendbc)
+# ---------------------------------------------------------------------------
+
+KLEMMEN_ID = 0x3C0
+KLEMMEN_XOR = 0xC3
+
+# Byte 2 — маска клемм
+KL_S = 1 << 0  # ZAS_Kl_S — ключ / аксессуары
+KL_15 = 1 << 1  # ZAS_Kl_15 — зажигание
+KL_X = 1 << 2  # ZAS_Kl_X — разгрузка
+KL_50 = 1 << 3  # ZAS_Kl_50 — стартер
+# Стенд: Kl_S + Kl_15 (как в switch_modes и типичной эмуляции зажигания)
+KL_BENCH_ON = KL_S | KL_15  # 0x03
+
+
+def klemmen_checksum(data: bytes | bytearray) -> int:
+    return vw_mqb_checksum(data, KLEMMEN_XOR)
+
+
+def encode_klemmen(
+    *,
+    counter: int,
+    terminals: int = KL_BENCH_ON,
+    byte3: int = 0x00,
+) -> bytes:
+    """Klemmen_Status_01: CRC + counter + флаги клемм."""
+    data = bytearray(4)
+    data[1] = counter & 0x0F
+    data[2] = terminals & 0xFF
+    data[3] = byte3 & 0xFF
+    data[0] = klemmen_checksum(data)
+    return bytes(data)
+
+
+class Alive3C0:
+    """Циклический Klemmen_Status_01 с CRC и счётчиком 0…15."""
+
+    def __init__(self, start_ctr: int = 0, terminals: int = KL_BENCH_ON) -> None:
+        self.ctr = start_ctr & 0x0F
+        self.terminals = terminals & 0xFF
+
+    def frame(self) -> bytes:
+        out = encode_klemmen(counter=self.ctr, terminals=self.terminals)
+        self.ctr = (self.ctr + 1) & 0x0F
+        return out
 
 
 # ---------------------------------------------------------------------------
