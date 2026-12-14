@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GUI bench control for MQB RVC High (Canable SLCAN)."""
+"""Стендовый GUI для MQB RVC High (Canable SLCAN)."""
 
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ from rvc_can import (
 
 
 class CanWorker:
-    """Background TX/RX for RVC keep-alive and commands."""
+    """Фоновый TX/RX: keep-alive и команды RVC."""
 
     def __init__(self) -> None:
         self.bus: can.BusABC | None = None
@@ -47,15 +47,15 @@ class CanWorker:
         self.mode = "reverse"  # reverse | pdc
         self.active = False
         self.view = 0x01
-        self.steer = 0  # signed 0.1 deg
-        # Picture: bus raw 0x1E..0x46 (UI maps 0..100)
+        self.steer = 0  # знаковые 0.1°
+        # Картинка: сырой байт шины 0x1E..0x46 (UI 0..100)
         self.brightness = PIC_RAW_DEFAULT
         self.contrast = PIC_RAW_DEFAULT
         self.color = PIC_RAW_DEFAULT
         self._pic_sent = (None, None, None)
         self.last_da = "-"
         self.last_e2 = "-"
-        self.status = "disconnected"
+        self.status = "отключено"
         self._next_da = 0.0
 
     def connect(self, channel: str, bitrate: int = 500_000) -> None:
@@ -64,7 +64,7 @@ class CanWorker:
         self._stop.clear()
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self._thread.start()
-        self.status = f"connected {channel}"
+        self.status = f"подключено {channel}"
 
     def disconnect(self) -> None:
         self.active = False
@@ -82,13 +82,13 @@ class CanWorker:
             except Exception:
                 pass
             self.bus = None
-        self.status = "disconnected"
+        self.status = "отключено"
         self.last_da = "-"
         self.last_e2 = "-"
 
     def start_camera(self, mode: str) -> None:
         if self.bus is None:
-            raise RuntimeError("Not connected")
+            raise RuntimeError("Нет подключения")
         self.mode = mode
         self.view = 0x01
         self.steer = 0
@@ -110,7 +110,7 @@ class CanWorker:
         self._next_da = 0.0
         self.active = True
         self._push_picture(force=True)
-        self.status = f"active ({mode})"
+        self.status = f"активно ({mode})"
 
     def set_picture(self, brightness: int, contrast: int, color: int) -> None:
         self.brightness = int(brightness) & 0xFF
@@ -137,7 +137,7 @@ class CanWorker:
                 send(self.bus, ASG_ID, bap_display_off())
             except Exception:
                 pass
-        self.status = "connected (camera off)" if self.bus else "disconnected"
+        self.status = "подключено (камера выкл)" if self.bus else "отключено"
 
     def set_view(self, view: int) -> None:
         self.view = view & 0xFF
@@ -177,7 +177,7 @@ class CanWorker:
                         self._next_da = now + 0.5
                 time.sleep(0.05)
             except Exception as exc:
-                self.status = f"error: {exc}"
+                self.status = f"ошибка: {exc}"
                 self.active = False
                 time.sleep(0.2)
 
@@ -191,37 +191,37 @@ class App(tk.Tk):
 
         pad = {"padx": 8, "pady": 4}
 
-        frm_conn = ttk.LabelFrame(self, text="CAN adapter")
+        frm_conn = ttk.LabelFrame(self, text="Адаптер CAN")
         frm_conn.grid(row=0, column=0, sticky="ew", **pad)
         self.port_var = tk.StringVar()
         self.cmb_port = ttk.Combobox(
             frm_conn, textvariable=self.port_var, width=28, state="readonly"
         )
         self.cmb_port.grid(row=0, column=0, padx=4, pady=4)
-        ttk.Button(frm_conn, text="Refresh", command=self.refresh_ports).grid(
+        ttk.Button(frm_conn, text="Обновить", command=self.refresh_ports).grid(
             row=0, column=1, padx=4
         )
-        self.btn_conn = ttk.Button(frm_conn, text="Connect", command=self.toggle_conn)
+        self.btn_conn = ttk.Button(frm_conn, text="Подключить", command=self.toggle_conn)
         self.btn_conn.grid(row=0, column=2, padx=4)
 
-        frm_mode = ttk.LabelFrame(self, text="Camera start")
+        frm_mode = ttk.LabelFrame(self, text="Старт камеры")
         frm_mode.grid(row=1, column=0, sticky="ew", **pad)
         self.mode_var = tk.StringVar(value="reverse")
         ttk.Radiobutton(
-            frm_mode, text="Reverse (0x3DB)", variable=self.mode_var, value="reverse"
+            frm_mode, text="Задний ход (0x3DB)", variable=self.mode_var, value="reverse"
         ).grid(row=0, column=0, sticky="w", padx=4)
         ttk.Radiobutton(
-            frm_mode, text="PDC button (0x497)", variable=self.mode_var, value="pdc"
+            frm_mode, text="Кнопка PDC (0x497)", variable=self.mode_var, value="pdc"
         ).grid(row=0, column=1, sticky="w", padx=4)
         self.btn_cam = ttk.Button(
-            frm_mode, text="Start camera", command=self.toggle_camera
+            frm_mode, text="Старт камеры", command=self.toggle_camera
         )
         self.btn_cam.grid(row=0, column=2, padx=8, pady=4)
 
-        frm_view = ttk.LabelFrame(self, text="Views")
+        frm_view = ttk.LabelFrame(self, text="Ракурсы")
         frm_view.grid(row=2, column=0, sticky="ew", **pad)
         self.view_btns: list[ttk.Button] = []
-        short = ("View 1", "View 2", "View 3", "View 4")
+        short = ("Ракурс 1", "Ракурс 2", "Ракурс 3", "Ракурс 4")
         for i, ((_, code), label) in enumerate(zip(VIEWS, short)):
             btn = ttk.Button(
                 frm_view,
@@ -232,9 +232,9 @@ class App(tk.Tk):
             btn.grid(row=0, column=i, padx=4, pady=6)
             self.view_btns.append(btn)
 
-        frm_steer = ttk.LabelFrame(self, text="Steering angle (dynamic lines)")
+        frm_steer = ttk.LabelFrame(self, text="Угол руля (динамические линии)")
         frm_steer.grid(row=3, column=0, sticky="ew", **pad)
-        self.lbl_steer = ttk.Label(frm_steer, text="0.0°  center")
+        self.lbl_steer = ttk.Label(frm_steer, text="0.0°  центр")
         self.lbl_steer.grid(row=0, column=0, columnspan=3, sticky="w", padx=4)
         self.scl_steer = ttk.Scale(
             frm_steer,
@@ -246,21 +246,21 @@ class App(tk.Tk):
         )
         self.scl_steer.set(0)
         self.scl_steer.grid(row=1, column=0, columnspan=2, padx=4, pady=4)
-        ttk.Button(frm_steer, text="Center", command=self.center_steer).grid(
+        ttk.Button(frm_steer, text="Центр", command=self.center_steer).grid(
             row=1, column=2, padx=4
         )
-        ttk.Label(frm_steer, text="left ←").grid(row=2, column=0, sticky="w", padx=4)
-        ttk.Label(frm_steer, text="→ right").grid(row=2, column=1, sticky="e", padx=4)
+        ttk.Label(frm_steer, text="влево ←").grid(row=2, column=0, sticky="w", padx=4)
+        ttk.Label(frm_steer, text="→ вправо").grid(row=2, column=1, sticky="e", padx=4)
 
-        frm_pic = ttk.LabelFrame(self, text="Picture (BAP Color / Contrast / Brightness)")
+        frm_pic = ttk.LabelFrame(self, text="Картинка (BAP: цвет / контраст / яркость)")
         frm_pic.grid(row=4, column=0, sticky="ew", **pad)
         self.pic_scales: list[ttk.Scale] = []
         self.pic_labels: dict[str, ttk.Label] = {}
         mid = raw_to_ui_percent(PIC_RAW_DEFAULT)
         for row, key, title in (
-            (0, "color", "Color"),
-            (1, "contrast", "Contrast"),
-            (2, "brightness", "Brightness"),
+            (0, "color", "Цвет"),
+            (1, "contrast", "Контраст"),
+            (2, "brightness", "Яркость"),
         ):
             ttk.Label(frm_pic, text=title, width=10).grid(
                 row=row, column=0, sticky="w", padx=4, pady=2
@@ -281,9 +281,9 @@ class App(tk.Tk):
             self.pic_scales.append(scl)
         frm_pic.columnconfigure(1, weight=1)
 
-        frm_st = ttk.LabelFrame(self, text="Status")
+        frm_st = ttk.LabelFrame(self, text="Статус")
         frm_st.grid(row=5, column=0, sticky="ew", **pad)
-        self.lbl_status = ttk.Label(frm_st, text="disconnected")
+        self.lbl_status = ttk.Label(frm_st, text="отключено")
         self.lbl_status.grid(row=0, column=0, sticky="w", padx=4, pady=2)
         self.lbl_bap = ttk.Label(frm_st, text="DA=-  E2=-")
         self.lbl_bap.grid(row=1, column=0, sticky="w", padx=4, pady=2)
@@ -313,26 +313,26 @@ class App(tk.Tk):
     def toggle_conn(self) -> None:
         if self.worker.bus is not None:
             self.worker.disconnect()
-            self.btn_conn.configure(text="Connect")
-            self.btn_cam.configure(text="Start camera")
+            self.btn_conn.configure(text="Подключить")
+            self.btn_cam.configure(text="Старт камеры")
             self._set_controls_connected(False)
             return
         port = self.port_var.get().strip()
         if not port:
-            messagebox.showerror("CAN", "Select a COM port")
+            messagebox.showerror("CAN", "Выберите COM-порт")
             return
         try:
             self.worker.connect(port)
         except Exception as exc:
             messagebox.showerror("CAN", str(exc))
             return
-        self.btn_conn.configure(text="Disconnect")
+        self.btn_conn.configure(text="Отключить")
         self._set_controls_connected(True)
 
     def toggle_camera(self) -> None:
         if self.worker.active:
             self.worker.stop_camera()
-            self.btn_cam.configure(text="Start camera")
+            self.btn_cam.configure(text="Старт камеры")
             return
         mode = self.mode_var.get()
         self.btn_cam.configure(state="disabled")
@@ -344,18 +344,18 @@ class App(tk.Tk):
                 self.after(
                     0,
                     lambda: self.btn_cam.configure(
-                        text="Stop camera", state="normal"
+                        text="Стоп камеры", state="normal"
                     ),
                 )
             except Exception as exc:
-                self.after(0, lambda: messagebox.showerror("Camera", str(exc)))
+                self.after(0, lambda: messagebox.showerror("Камера", str(exc)))
                 self.after(0, lambda: self.btn_cam.configure(state="normal"))
 
         threading.Thread(target=work, daemon=True).start()
 
     def on_view(self, code: int) -> None:
         if not self.worker.active:
-            messagebox.showinfo("Views", "Start the camera first")
+            messagebox.showinfo("Ракурсы", "Сначала запустите камеру")
             return
         self.worker.set_view(code)
 
@@ -363,11 +363,11 @@ class App(tk.Tk):
         val = int(float(self.scl_steer.get()))
         deg = val * 0.1
         if val == 0:
-            side = "center"
+            side = "центр"
         elif val > 0:
-            side = "right"
+            side = "вправо"
         else:
-            side = "left"
+            side = "влево"
         self.lbl_steer.configure(text=f"{deg:+.1f}°  {side}")
         self.worker.set_steer(val)
 
@@ -377,7 +377,7 @@ class App(tk.Tk):
 
     def on_picture(self, _key: str | None = None) -> None:
         vals = [int(float(s.get())) for s in self.pic_scales]
-        # order: color, contrast, brightness
+        # порядок: цвет, контраст, яркость
         for key, pct in zip(("color", "contrast", "brightness"), vals):
             self.pic_labels[key].configure(text=f"{pct}%")
         if not self.worker.active:

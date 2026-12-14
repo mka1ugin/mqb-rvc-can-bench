@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""CLI: activate MQB RVC video on a Canable (SLCAN) adapter.
+"""CLI: включение видео MQB RVC через адаптер Canable (SLCAN).
 
-Minimal vehicle IDs (proven on bench):
+Минимальные ID машины (проверено на стенде):
   reverse: 0x3DB + 0x3C0 + BAP ASG
   pdc:     0x497 + 0x3C0 + BAP ASG
 """
@@ -32,15 +32,17 @@ from rvc_can import (
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--channel", default="COM3")
-    ap.add_argument("--bitrate", type=int, default=500_000)
-    ap.add_argument("--hold", type=float, default=60.0)
+    ap = argparse.ArgumentParser(
+        description="Включение видео MQB RVC через Canable (SLCAN)."
+    )
+    ap.add_argument("--channel", default="COM3", help="COM-порт адаптера")
+    ap.add_argument("--bitrate", type=int, default=500_000, help="битрейт CAN")
+    ap.add_argument("--hold", type=float, default=60.0, help="держать сессию, сек")
     ap.add_argument(
         "--mode",
         choices=("reverse", "pdc"),
         default="reverse",
-        help="vehicle trigger path",
+        help="путь триггера: reverse или pdc",
     )
     args = ap.parse_args()
 
@@ -69,7 +71,7 @@ def main() -> int:
     alive = Alive3C0()
 
     try:
-        print(f"mode={args.mode}: BAP + warm 3C0 / inactive trigger", flush=True)
+        print(f"режим={args.mode}: BAP + прогрев 3C0 / неактивный триггер", flush=True)
         send(bus, ASG_ID, bap_get_config())
         time.sleep(0.2)
         send(bus, ASG_ID, bap_get_all())
@@ -84,10 +86,10 @@ def main() -> int:
             time.sleep(0.05)
 
         if args.mode == "reverse":
-            print("Assert reverse on 3DB; request DA 11", flush=True)
+            print("Включаю задний ход на 3DB; запрос DA 11", flush=True)
         else:
-            print("Assert PDC on 497 (...68); 3DB stays OFF; request DA 11", flush=True)
-        print(">>> watch display <<<", flush=True)
+            print("Включаю PDC на 497 (...68); 3DB остаётся OFF; запрос DA 11", flush=True)
+        print(">>> смотрите монитор <<<", flush=True)
 
         next_da = 0.0
         end = time.perf_counter() + args.hold
@@ -109,7 +111,7 @@ def main() -> int:
             and state["e2"] is not None
             and state["e2"].startswith("42e201")
         )
-        print(f"done ok={ok} DA={state['da']} E2={state['e2']}", flush=True)
+        print(f"готово ok={ok} DA={state['da']} E2={state['e2']}", flush=True)
         return 0 if ok else 1
     finally:
         try:

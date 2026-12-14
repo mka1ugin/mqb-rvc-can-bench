@@ -1,45 +1,45 @@
 # MQB RVC CAN Bench
 
 <p align="center">
-  <strong>Bench control for VW MQB Rear View Camera (RVC High)</strong><br/>
-  Activate video · switch views · drive dynamic guidelines — over CAN / BAP
+  <strong>Стендовое управление камерой заднего вида VW MQB (RVC High)</strong><br/>
+  Включение видео · смена ракурсов · динамические траектории — по CAN / BAP
 </p>
 
 <p align="center">
   <img alt="Python" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white"/>
-  <img alt="CAN" src="https://img.shields.io/badge/CAN-500%20kbit%2Fs-orange"/>
+  <img alt="CAN" src="https://img.shields.io/badge/CAN-500%20кбит%2Fs-orange"/>
   <img alt="BAP" src="https://img.shields.io/badge/BAP-LSG%200x0B%20VPS-6f42c1"/>
-  <img alt="License" src="https://img.shields.io/badge/License-MIT-green"/>
+  <img alt="License" src="https://img.shields.io/badge/Лицензия-MIT-green"/>
 </p>
 
 ---
 
-## What this is
+## Что это
 
-A small Windows-friendly toolkit that **emulates the car side** (MIB ASG + a few gateway frames) so an MQB **RVC High** camera lights its video output on a bench display — without a full vehicle bus replay.
+Небольшой набор инструментов под Windows, который **эмулирует сторону автомобиля** (MIB ASG + несколько кадров шлюза), чтобы камера MQB **RVC High** выдала видео на стендовый монитор — без полного воспроизведения шины машины.
 
-| Tool | Role |
-|------|------|
-| `rvc_gui.py` | GUI: COM port, Reverse / PDC start, 4 views, steering + picture sliders |
-| `activate_video.py` | Headless CLI activation |
-| `rvc_can.py` | Shared IDs, BAP helpers, angle encoding |
+| Файл | Назначение |
+|------|------------|
+| `rvc_gui.py` | GUI: COM-порт, старт Reverse / PDC, 4 ракурса, руль и картинка |
+| `activate_video.py` | Консольная активация без GUI |
+| `rvc_can.py` | Общие ID, хелперы BAP, кодирование угла |
 
-> **Safety:** use on an isolated bench. Do not inject these frames into a vehicle while driving.
+> **Безопасность:** только изолированный стенд. Не подавайте эти кадры в автомобиль на ходу.
 
 ---
 
-## Quick start
+## Быстрый старт
 
 ```bash
 pip install -r requirements.txt
 python rvc_gui.py
 ```
 
-1. Select the Canable COM port → **Connect**
-2. Choose **Reverse** or **PDC button** → **Start camera**
-3. Use **View 1–4** and the steering slider for guidelines
+1. Выберите COM-порт Canable → **Подключить**
+2. Режим **Задний ход** или **Кнопка PDC** → **Старт камеры**
+3. Кнопки **Ракурс 1–4** и ползунок руля для траекторий
 
-CLI alternative:
+Консоль:
 
 ```bash
 python activate_video.py --channel COM3 --mode reverse --hold 60
@@ -48,69 +48,69 @@ python activate_video.py --channel COM3 --mode pdc --hold 60
 
 ---
 
-## Minimal CAN set (bench-proven)
+## Минимальный набор CAN (проверено на стенде)
 
-You do **not** need a full Infotainment bus dump. Three logical pieces are enough:
+Полный дамп Infotainment-шины **не нужен**. Достаточно трёх логических частей:
 
-| Piece | CAN ID | Purpose |
-|-------|--------|---------|
-| Keep-alive | `0x3C0` Klemmen_Status_01 | Rolling counter (“ignition / terminal” alive) |
-| Trigger R | `0x3DB` Gateway_72 | Reverse-lamp related bits → camera offers display |
-| Trigger PDC | `0x497` Parkhilfe_01 | Last byte `0x60→0x68` → same offer without reverse |
-| Display / views | `0x17330B00` BAP ASG | `SetGet VPS_Display` = `22 DA 11 01 01 xx` |
-| Steering lines | `0x3DA` Gateway_71 | Encoded wheel angle for dynamic overlays |
+| Часть | CAN ID | Зачем |
+|-------|--------|-------|
+| Keep-alive | `0x3C0` Klemmen_Status_01 | Счётчик («зажигание / клеммы» живы) |
+| Триггер R | `0x3DB` Gateway_72 | Биты заднего хода → камера предлагает дисплей |
+| Триггер PDC | `0x497` Parkhilfe_01 | Последний байт `0x60→0x68` → то же без заднего хода |
+| Дисплей / ракурсы | `0x17330B00` BAP ASG | `SetGet VPS_Display` = `22 DA 11 01 01 xx` |
+| Траектории | `0x3DA` Gateway_71 | Угол руля для динамических линий |
 
-Camera answers on **`0x17330B10`**. Success looks like:
+Камера отвечает на **`0x17330B10`**. Успех обычно выглядит так:
 
-- `42 DA 11 01 01 xx` — display / view accepted  
-- `42 E2 01 01` — SysState active  
+- `42 DA 11 01 01 xx` — дисплей / ракурс приняты  
+- `42 E2 01 01` — SysState активен  
 
-Rejection / not ready often looks like `42 DA 10 …` with SysState `00 01`.
+Отказ / «не готов» часто: `42 DA 10 …` и SysState `00 01`.
 
 ---
 
-## Architecture
+## Архитектура
 
 ```mermaid
 flowchart LR
-  PC["PC + Canable\nSLCAN 500 kbit/s"]
-  CAM["RVC High\n5Q0 / 6C-class"]
-  DISP["Analog / LVDS\ndisplay"]
+  PC["ПК + Canable\nSLCAN 500 кбит/с"]
+  CAM["RVC High\n5Q0 / класс 6C"]
+  DISP["Аналог / LVDS\nмонитор"]
 
-  PC -->|"0x3C0 + trigger\n+ BAP 0x17330B00"| CAM
+  PC -->|"0x3C0 + триггер\n+ BAP 0x17330B00"| CAM
   CAM -->|"BAP 0x17330B10"| PC
-  CAM -->|video| DISP
+  CAM -->|видео| DISP
 ```
 
 ---
 
-## Documentation
+## Документация
 
-The full protocol and how-to guide (BAP header, sequences, views, steering bit layout, troubleshooting):
+Полный протокол и гайд (заголовок BAP, последовательности, ракурсы, биты руля, отладка):
 
 **[docs/CAMERA_CAN_BAP.md](docs/CAMERA_CAN_BAP.md)**
 
-BAP framing reference (community): [MIGINC/BAP_RE](https://github.com/MIGINC/BAP_RE)
+Справка по кадрам BAP (сообщество): [MIGINC/BAP_RE](https://github.com/MIGINC/BAP_RE)
 
 ---
 
-## Hardware notes
+## Железо
 
-- **Bus:** MQB Infotainment-style segment, **500 kbit/s**, high-speed CAN  
-- **Adapter:** MKS Canable PRO (or compatible) in **SLCAN** mode — appears as a COM port on Windows  
-- **Termination:** 120 Ω as required by your harness  
-- **Camera:** RVC High with BAP on LSG `0x0B` (example part family `5Q0 980 556 *`)  
-- **Power:** camera supply + ground; video out to a monitor the camera supports  
+- **Шина:** сегмент Infotainment MQB, **500 кбит/с**, high-speed CAN  
+- **Адаптер:** MKS Canable PRO (или совместимый) в режиме **SLCAN** — COM-порт в Windows  
+- **Терминатор:** 120 Ω по требованиям вашей косы  
+- **Камера:** RVC High с BAP на LSG `0x0B` (семейство вроде `5Q0 980 556 *`)  
+- **Питание:** питание камеры + масса; видеовыход на поддерживаемый монитор  
 
 ---
 
-## Project layout
+## Структура проекта
 
 ```
 mqb-rvc-can-bench/
 ├── rvc_gui.py           # GUI
-├── activate_video.py    # CLI activate
-├── rvc_can.py           # shared helpers
+├── activate_video.py    # CLI-активация
+├── rvc_can.py           # общие хелперы
 ├── requirements.txt
 ├── LICENSE
 ├── README.md
@@ -118,10 +118,10 @@ mqb-rvc-can-bench/
     └── CAMERA_CAN_BAP.md
 ```
 
-No vehicle log files are included in this repository.
+Логи с автомобиля в репозиторий **не входят**.
 
 ---
 
-## License
+## Лицензия
 
-MIT — see [LICENSE](LICENSE).
+MIT — см. [LICENSE](LICENSE).
