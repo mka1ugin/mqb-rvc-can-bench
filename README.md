@@ -2,7 +2,7 @@
 
 <p align="center">
   <strong>Стендовое управление камерой заднего вида VW MQB (RVC High)</strong><br/>
-  Включение видео · смена ракурсов · динамические траектории — по CAN / BAP
+  Включение видео · смена видов · динамические траектории — по CAN / BAP
 </p>
 
 <p align="center">
@@ -24,9 +24,10 @@
 
 | Файл | Назначение |
 |------|------------|
-| `rvc_gui.py` | GUI: COM-порт, старт Reverse / PDC, 4 ракурса, руль и картинка |
+| `rvc_gui.py` | GUI: COM-порт, старт Reverse / PDC, виды 1–4, руль, картинка |
 | `activate_video.py` | Консольная активация без GUI |
-| `rvc_can.py` | Общие ID, хелперы BAP, кодирование угла |
+| `rvc_can.py` | Именованные энкодеры CAN / BAP / ESP |
+| `test_rvc_can_payloads.py` | Регрессия: энкодеры == рабочие payload |
 
 > **Безопасность:** только изолированный стенд. Не подавайте эти кадры в автомобиль на ходу.
 
@@ -41,35 +42,40 @@ python rvc_gui.py
 
 1. Выберите COM-порт Canable → **Подключить**
 2. Режим **Задний ход** или **Кнопка PDC** → **Старт камеры**
-3. Кнопки **Вид 1–4** и ползунок руля для траекторий
+3. Кнопки **Вид 1–4** и ползунок руля для траекторий  
+   (**Вид 2** сам шлёт ESP_10 + ESP_20 — иначе *Process stopped*)
 
 Консоль:
 
 ```bash
 python activate_video.py --channel COM3 --mode reverse --hold 60
 python activate_video.py --channel COM3 --mode pdc --hold 60
+python test_rvc_can_payloads.py
 ```
 
 ---
 
 ## Минимальный набор CAN (проверено на стенде)
 
-Полный дамп Infotainment-шины **не нужен**. Достаточно трёх логических частей:
+Полный дамп Infotainment-шины **не нужен**. Достаточно:
 
 | Часть | CAN ID | Зачем |
 |-------|--------|-------|
 | Keep-alive | `0x3C0` Klemmen_Status_01 | Счётчик («зажигание / клеммы» живы) |
-| Триггер R | `0x3DB` Gateway_72 | Биты заднего хода → камера предлагает дисплей |
-| Триггер PDC | `0x497` Parkhilfe_01 | Последний байт `0x60→0x68` → то же без заднего хода |
-| Дисплей / ракурсы | `0x17330B00` BAP ASG | `SetGet VPS_Display` = `22 DA 11 01 01 xx` |
+| Триггер R | `0x3DB` Gateway_72 | Задний ход → камера предлагает дисплей |
+| Триггер PDC | `0x497` Parkhilfe_01 | `PH_Systemzustand` man → то же без R |
+| Дисплей / виды | `0x17330B00` BAP ASG | `SetGet VPS_Display` = `22 DA 11 01 01 xx` |
 | Траектории | `0x3DA` Gateway_71 | Угол руля для динамических линий |
+| Вид 2 | `0x65D` ESP_20 + `0x116` ESP_10 | Без них — *Process stopped* |
 
-Камера отвечает на **`0x17330B10`**. Успех обычно выглядит так:
+Камера отвечает на **`0x17330B10`**. Успех обычно:
 
-- `42 DA 11 01 01 xx` — дисплей / ракурс приняты  
+- `42 DA 11 01 01 xx` — дисплей / вид приняты  
 - `42 E2 01 01` — SysState активен  
 
 Отказ / «не готов» часто: `42 DA 10 …` и SysState `00 01`.
+
+Payload собираются **по именованным сигналам** в `rvc_can.py` (BAP header, Gateway_72, Parkhilfe, ESP CRC).
 
 ---
 
@@ -81,7 +87,7 @@ flowchart LR
   CAM["RVC High\n5Q0 / класс 6C"]
   DISP["Аналог / LVDS\nмонитор"]
 
-  PC -->|"0x3C0 + триггер\n+ BAP 0x17330B00"| CAM
+  PC -->|"0x3C0 + триггер\n+ BAP 0x17330B00\n(+ ESP на виде 2)"| CAM
   CAM -->|"BAP 0x17330B10"| PC
   CAM -->|видео| DISP
 ```
@@ -90,9 +96,10 @@ flowchart LR
 
 ## Документация
 
-Полный протокол и гайд (заголовок BAP, последовательности, ракурсы, биты руля, отладка):
-
-**[docs/CAMERA_CAN_BAP.md](docs/CAMERA_CAN_BAP.md)**
+| Документ | Содержание |
+|----------|------------|
+| **[docs/CAMERA_CAN_BAP.md](docs/CAMERA_CAN_BAP.md)** | Протокол, handshake, виды, картинка, руль, отладка |
+| **[docs/VIEW2_PARK_NOTES.md](docs/VIEW2_PARK_NOTES.md)** | Вид 2: ESP_10 + ESP_20 |
 
 Справка по кадрам BAP (сообщество): [MIGINC/BAP_RE](https://github.com/MIGINC/BAP_RE)
 
@@ -112,16 +119,18 @@ flowchart LR
 
 ```
 mqb-rvc-can-bench/
-├── rvc_gui.py           # GUI
-├── activate_video.py    # CLI-активация
-├── rvc_can.py           # общие хелперы
+├── rvc_gui.py                # GUI
+├── activate_video.py         # CLI-активация
+├── rvc_can.py                # именованные CAN/BAP/ESP
+├── test_rvc_can_payloads.py  # регрессия payload
 ├── requirements.txt
 ├── LICENSE
 ├── README.md
 ├── media/
-│   └── demo.gif         # демо в шапке README
+│   └── demo.gif
 └── docs/
-    └── CAMERA_CAN_BAP.md
+    ├── CAMERA_CAN_BAP.md
+    └── VIEW2_PARK_NOTES.md
 ```
 
 Логи с автомобиля в репозиторий **не входят**.
