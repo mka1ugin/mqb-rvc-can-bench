@@ -117,3 +117,68 @@ class Alive3C0:
     def frame(self) -> bytes:
         self.ctr = (self.ctr + 0x100) & 0xFFFF
         return bytes([self.ctr & 0xFF, self.ctr >> 8, 0x03, 0x00])
+
+
+# --- ESP_20 (0x65D): ключ к «Process stopped» на ракурсе 2 (стендовый minimize) ---
+# CANSim4 / opendbc: Gateway/ESP, период 1000 мс, CRC8H2F + таблица констант по счётчику.
+ESP20_ID = 0x65D
+# Хвост из switch_modes при активном PDC/view2: Zaehnezahl=0x2B, … 82 80
+ESP20_BODY = bytes.fromhex("2B1200008280")  # bytes[2..7]
+ESP20_BYTE1_HI = 0x30  # BR_Systemart / SpannungsAnf как в трассе (ctr в младшем ниббле)
+ESP20_XOR = (
+    0xAC,
+    0xB3,
+    0xAB,
+    0xEB,
+    0x7A,
+    0xE1,
+    0x3B,
+    0xF7,
+    0x73,
+    0xBA,
+    0x7C,
+    0x9E,
+    0x06,
+    0x5F,
+    0x02,
+    0xD9,
+)
+
+
+def _crc8h2f_table() -> list[int]:
+    table: list[int] = []
+    for i in range(256):
+        crc = i
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x2F) & 0xFF if (crc & 0x80) else (crc << 1) & 0xFF
+        table.append(crc)
+    return table
+
+
+_CRC8H2F = _crc8h2f_table()
+
+
+def esp20_checksum(data: bytes | bytearray) -> int:
+    """Volkswagen MQB checksum для ESP_20 (как opendbc volkswagen_mqb_meb_checksum)."""
+    crc = 0xFF
+    for i in range(1, len(data)):
+        crc ^= data[i]
+        crc = _CRC8H2F[crc]
+    crc ^= ESP20_XOR[data[1] & 0x0F]
+    crc = _CRC8H2F[crc]
+    return crc ^ 0xFF
+
+
+class Esp20:
+    """Циклический ESP_20 с живым счётчиком и корректным CRC."""
+
+    def __init__(self, start_ctr: int = 0) -> None:
+        self.ctr = start_ctr & 0x0F
+
+    def frame(self) -> bytes:
+        body = bytearray(8)
+        body[1] = ESP20_BYTE1_HI | (self.ctr & 0x0F)
+        body[2:8] = ESP20_BODY
+        body[0] = esp20_checksum(body)
+        self.ctr = (self.ctr + 1) & 0x0F
+        return bytes(body)

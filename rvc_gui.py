@@ -17,6 +17,7 @@ from rvc_can import (
     DC_PARK,
     DB_OFF,
     DB_ON,
+    ESP20_ID,
     FSG_ID,
     ID65A_PARK,
     ID663_PARK,
@@ -28,6 +29,7 @@ from rvc_can import (
     PIC_RAW_MIN,
     VIEWS,
     Alive3C0,
+    Esp20,
     bap_display_off,
     bap_get_all,
     bap_get_config,
@@ -50,11 +52,12 @@ class CanWorker:
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
         self.alive = Alive3C0()
+        self.esp20 = Esp20()
         self.mode = "reverse"  # reverse | pdc
         self.active = False
         self.view = 0x01
         self.steer = 0  # знаковые 0.1°
-        # Ракурс 2 (параллельная): доп. кадры парктроника из трассы switch_modes
+        # Ракурс 2: ключ — ESP_20 (0x65D) раз/сек + PDC-контекст
         self.park_assist = False
         self.park_ph = "on"  # on | pla — какой payload 0x497 слать
         # Картинка: UI = шина, 30..70 (0x1E..0x46)
@@ -66,6 +69,7 @@ class CanWorker:
         self.last_e2 = "-"
         self.status = "отключено"
         self._next_da = 0.0
+        self._next_esp20 = 0.0
         self._mode_ru = {"reverse": "задний ход", "pdc": "PDC"}
         self._dc_nudge = 0
 
@@ -129,6 +133,7 @@ class CanWorker:
                 self._tx(0x3DA, signed_to_3da(0))
             time.sleep(0.05)
         self._next_da = 0.0
+        self._next_esp20 = 0.0
         self.active = True
         self.status = f"активно ({self._mode_ru.get(mode, mode)})"
 
@@ -208,6 +213,10 @@ class CanWorker:
                         self._tx(0x3DC, bytes(dc))
                         self._tx(0x663, ID663_PARK)
                         self._tx(0x65A, ID65A_PARK)
+                        # Ключ minimize: ESP_20 0x65D @ 1 Гц (CRC+счётчик)
+                        if now >= self._next_esp20:
+                            self._tx(ESP20_ID, self.esp20.frame())
+                            self._next_esp20 = now + 1.0
                     if now >= self._next_da:
                         self._tx(ASG_ID, bap_setget_display(self.view))
                         self._next_da = now + 0.5
@@ -270,13 +279,13 @@ class App(tk.Tk):
             self.view_btns.append(btn)
 
         frm_park = ttk.LabelFrame(
-            self, text="Параллельная парковка (ракурс 2) — доп. CAN"
+            self, text="Параллельная парковка (ракурс 2) — ESP_20 + PDC"
         )
         frm_park.grid(row=3, column=0, sticky="ew", **pad)
         self.park_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(
             frm_park,
-            text="Всегда слать 0x497+0x3DC+0x663+0x65A (3DA.byte7=04)",
+            text="Всегда: ESP_20 (0x65D) + 0x497/3DC/663/65A, 3DA.byte7=04",
             variable=self.park_var,
             command=self.on_park_opts,
         ).grid(row=0, column=0, columnspan=2, sticky="w", padx=4, pady=2)
