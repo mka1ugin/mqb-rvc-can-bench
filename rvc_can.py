@@ -376,7 +376,22 @@ class Alive3C0:
 
 
 # ---------------------------------------------------------------------------
-# ESP_20 (0x65D) — opendbc: период 1000 мс
+# ESP_20 (0x65D / 1629) — Gateway, ~1000 мс, DLC 8, Intel LE
+# vw_mqb_2010.dbc / opendbc:
+#   b0     CHECKSUM CRC8H2F
+#   b1.0-3 COUNTER 0..15
+#   b1.4-5 BR_Systemart
+#   b1.6-7 резерв
+#   b2     ESP_Zaehnezahl
+#   b3.0-3 ESP_Charisma_FahrPr
+#   b3.4-5 ESP_Charisma_Status
+#   b3.6-7 резерв
+#   b4..b5 резерв
+#   b6.0-2 резерв (в трассе view02 = 2)
+#   b6.3   BR_QBit_Reifenumfang (0=валидно)
+#   b6.4-7 + b7  BR_Reifenumfang @52:12 LE: mm,
+#          b6_hi=((mm&0xF)<<4), b7=(mm>>4)
+# CRC: AUTOSAR E2E Profile 2 — байты 1..7, затем MAGIC[counter], XorOut 0xFF
 # ---------------------------------------------------------------------------
 
 ESP20_ID = 0x65D
@@ -400,14 +415,13 @@ ESP20_XOR = (
 )
 
 # Стендовые значения из switch_modes / view02
-ESP20_BR_SYSTEMART = 3  # bits 12..13 → byte1 hi = 0x30 | ctr
-ESP20_ZAEHNEZAHL = 0x2B  # ESP_Zaehnezahl
+ESP20_BR_SYSTEMART = 3
+ESP20_ZAEHNEZAHL = 0x2B  # 43 (в авто часто ~48/96)
 ESP20_CHARISMA_FAHRPR = 2
 ESP20_CHARISMA_STATUS = 1
-ESP20_QBIT_REIFENUMFANG = 0
-ESP20_REIFENUMFANG_MM = 2056  # BR_Reifenumfang, mm
-# Биты 48..50 между Charisma и QBit: в рабочей трассе = 2 (bit49)
-ESP20_GAP_48_50 = 2
+ESP20_QBIT_REIFENUMFANG = 0  # валидно
+ESP20_REIFENUMFANG_MM = 2056  # → bytes 6..7 = 82 80
+ESP20_RESERVE_48_50 = 2  # резерв b6.0-2 из трассы (bit49)
 
 
 def esp20_checksum(data: bytes | bytearray) -> int:
@@ -423,16 +437,16 @@ def encode_esp20(
     charisma_status: int = ESP20_CHARISMA_STATUS,
     qbit_reifenumfang: int = ESP20_QBIT_REIFENUMFANG,
     reifenumfang_mm: int = ESP20_REIFENUMFANG_MM,
-    gap_48_50: int = ESP20_GAP_48_50,
+    reserve_48_50: int = ESP20_RESERVE_48_50,
 ) -> bytes:
-    """ESP_20 по сигналам opendbc + CRC."""
+    """ESP_20 по сигналам DBC + CRC (совпадает с рабочим view02)."""
     data = bytearray(8)
     can_put_bits(data, 8, 4, counter)
     can_put_bits(data, 12, 2, br_systemart)
     can_put_bits(data, 16, 8, zaehnezahl)
     can_put_bits(data, 24, 4, charisma_fahrpr)
     can_put_bits(data, 28, 2, charisma_status)
-    can_put_bits(data, 48, 3, gap_48_50)
+    can_put_bits(data, 48, 3, reserve_48_50)
     can_put_bits(data, 51, 1, qbit_reifenumfang)
     can_put_bits(data, 52, 12, reifenumfang_mm)
     data[0] = esp20_checksum(data)

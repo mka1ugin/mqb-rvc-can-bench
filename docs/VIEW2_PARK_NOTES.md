@@ -19,15 +19,20 @@
 
 Это **не** BAP парктроника (LSG OPS `0x0A`). Камере для OSD параллельной парковки нужен живой ESP-контекст (колёса / окружность шины).
 
-### ESP_20 (`0x65D`) — стендовые поля
+### ESP_20 (`0x65D`) — Intel LE, DLC 8
 
-| Сигнал (opendbc) | Значение |
-|------------------|----------|
-| BR_Systemart @12:2 | 3 |
-| ESP_Zaehnezahl @16:8 | `0x2B` |
-| ESP_Charisma_FahrPr / Status | 2 / 1 |
-| gap @48:3 | 2 |
-| BR_Reifenumfang @52:12 | 2056 mm |
+| Байт / биты | Сигнал | Стенд |
+|-------------|--------|-------|
+| b0 | CHECKSUM CRC8H2F | XOR-таблица `ESP20_XOR[ctr]` |
+| b1.0–3 | COUNTER | 0…15 |
+| b1.4–5 | BR_Systemart | 3 |
+| b2 | ESP_Zaehnezahl | `0x2B` (43) |
+| b3.0–3 / .4–5 | Charisma_FahrPr / Status | 2 / 1 |
+| b6.0–2 | резерв | 2 (из трассы) |
+| b6.3 | BR_QBit_Reifenumfang | 0 (валидно) |
+| b6.4–7 + b7 | BR_Reifenumfang @52:12 LE | 2056 mm → `82 80` |
+
+`BR_Reifenumfang`: `b6_hi = (mm & 0xF) << 4`, `b7 = mm >> 4`.
 
 ### ESP_10 (`0x116`) — стендовые поля
 
