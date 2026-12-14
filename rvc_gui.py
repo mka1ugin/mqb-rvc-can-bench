@@ -13,22 +13,20 @@ from serial.tools import list_ports
 
 from rvc_can import (
     ASG_ID,
-    DA_BYTE7_PARK,
-    DC_PARK,
     DB_OFF,
     DB_ON,
+    ESP10_ID,
+    ESP10_PERIOD_S,
     ESP20_ID,
     FSG_ID,
-    ID65A_PARK,
-    ID663_PARK,
     PH_OFF,
     PH_ON,
-    PH_PLA,
     PIC_RAW_DEFAULT,
     PIC_RAW_MAX,
     PIC_RAW_MIN,
     VIEWS,
     Alive3C0,
+    Esp10,
     Esp20,
     bap_display_off,
     bap_get_all,
@@ -53,14 +51,11 @@ class CanWorker:
         self._lock = threading.Lock()
         self.alive = Alive3C0()
         self.esp20 = Esp20()
+        self.esp10 = Esp10()
         self.mode = "reverse"  # reverse | pdc
         self.active = False
         self.view = 0x01
         self.steer = 0  # знаковые 0.1°
-        # Ракурс 2: ключ — ESP_20 (0x65D) раз/сек + PDC-контекст
-        self.park_assist = False
-        self.park_ph = "on"  # on | pla — какой payload 0x497 слать
-        # Картинка: UI = шина, 30..70 (0x1E..0x46)
         self.brightness = PIC_RAW_DEFAULT
         self.contrast = PIC_RAW_DEFAULT
         self.color = PIC_RAW_DEFAULT
@@ -70,8 +65,8 @@ class CanWorker:
         self.status = "отключено"
         self._next_da = 0.0
         self._next_esp20 = 0.0
+        self._next_esp10 = 0.0
         self._mode_ru = {"reverse": "задний ход", "pdc": "PDC"}
-        self._dc_nudge = 0
 
     def connect(self, channel: str, bitrate: int = 500_000) -> None:
         self.disconnect()
@@ -134,12 +129,9 @@ class CanWorker:
             time.sleep(0.05)
         self._next_da = 0.0
         self._next_esp20 = 0.0
+        self._next_esp10 = 0.0
         self.active = True
         self.status = f"активно ({self._mode_ru.get(mode, mode)})"
-
-    def set_park_assist(self, enabled: bool, ph_variant: str = "on") -> None:
-        self.park_assist = bool(enabled)
-        self.park_ph = ph_variant if ph_variant in ("on", "pla") else "on"
 
     def set_picture(self, brightness: int, contrast: int, color: int) -> None:
         # Только состояние — TX делает фоновый цикл (не из Tkinter).
@@ -159,6 +151,9 @@ class CanWorker:
     def set_view(self, view: int) -> None:
         self.view = view & 0xFF
         self._next_da = 0.0  # сразу в следующем тике цикла
+        if self.view == 0x02:
+            self._next_esp20 = 0.0
+            self._next_esp10 = 0.0
 
     def set_steer(self, signed_tenths: int) -> None:
         self.steer = int(signed_tenths)
@@ -193,30 +188,22 @@ class CanWorker:
                     continue
 
                 now = time.perf_counter()
-                park = self.park_assist or self.view == 0x02
-                ph = PH_PLA if self.park_ph == "pla" else PH_ON
-                da7 = DA_BYTE7_PARK if park else 0x02
                 with self._lock:
                     self._tx(0x3C0, self.alive.frame())
-                    if self.mode == "reverse" and not park:
+                    if self.mode == "reverse":
                         self._tx(0x3DB, DB_ON)
                     else:
-                        # Параллельная / park-assist: как в switch_modes — R выкл, PDC вкл
                         self._tx(0x3DB, DB_OFF)
-                        self._tx(0x497, ph if park else PH_ON)
-                    self._tx(0x3DA, signed_to_3da(self.steer, byte7=da7))
-                    if park:
-                        # 0x3DC: лёгкая «живость» data[2], как в машине
-                        dc = bytearray(DC_PARK)
-                        dc[2] = 0x38 + (self._dc_nudge % 0x10)
-                        self._dc_nudge += 1
-                        self._tx(0x3DC, bytes(dc))
-                        self._tx(0x663, ID663_PARK)
-                        self._tx(0x65A, ID65A_PARK)
-                        # Ключ minimize: ESP_20 0x65D @ 1 Гц (CRC+счётчик)
+                        self._tx(0x497, PH_ON)
+                    self._tx(0x3DA, signed_to_3da(self.steer))
+                    # Вид 2: осознанно ESP_20 @ 1 Гц и ESP_10 @ 5 Гц
+                    if self.view == 0x02:
                         if now >= self._next_esp20:
                             self._tx(ESP20_ID, self.esp20.frame())
                             self._next_esp20 = now + 1.0
+                        if now >= self._next_esp10:
+                            self._tx(ESP10_ID, self.esp10.frame())
+                            self._next_esp10 = now + ESP10_PERIOD_S
                     if now >= self._next_da:
                         self._tx(ASG_ID, bap_setget_display(self.view))
                         self._next_da = now + 0.5
@@ -264,10 +251,10 @@ class App(tk.Tk):
         )
         self.btn_cam.grid(row=0, column=2, padx=8, pady=4)
 
-        frm_view = ttk.LabelFrame(self, text="Ракурсы")
+        frm_view = ttk.LabelFrame(self, text="Виды")
         frm_view.grid(row=2, column=0, sticky="ew", **pad)
         self.view_btns: list[ttk.Button] = []
-        short = ("Ракурс 1", "Ракурс 2", "Ракурс 3", "Ракурс 4")
+        short = ("Вид 1", "Вид 2", "Вид 3", "Вид 4")
         for i, ((_, code), label) in enumerate(zip(VIEWS, short)):
             btn = ttk.Button(
                 frm_view,
@@ -278,39 +265,8 @@ class App(tk.Tk):
             btn.grid(row=0, column=i, padx=4, pady=6)
             self.view_btns.append(btn)
 
-        frm_park = ttk.LabelFrame(
-            self, text="Параллельная парковка (ракурс 2) — ESP_20 + PDC"
-        )
-        frm_park.grid(row=3, column=0, sticky="ew", **pad)
-        self.park_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(
-            frm_park,
-            text="Всегда: ESP_20 (0x65D) + 0x497/3DC/663/65A, 3DA.byte7=04",
-            variable=self.park_var,
-            command=self.on_park_opts,
-        ).grid(row=0, column=0, columnspan=2, sticky="w", padx=4, pady=2)
-        self.ph_var = tk.StringVar(value="on")
-        ttk.Radiobutton(
-            frm_park,
-            text="Parkhilfe …68 (как в switch_modes)",
-            variable=self.ph_var,
-            value="on",
-            command=self.on_park_opts,
-        ).grid(row=1, column=0, sticky="w", padx=4)
-        ttk.Radiobutton(
-            frm_park,
-            text="Parkhilfe …68 вариант PLA (02 00 47 …)",
-            variable=self.ph_var,
-            value="pla",
-            command=self.on_park_opts,
-        ).grid(row=1, column=1, sticky="w", padx=4)
-        ttk.Label(
-            frm_park,
-            text="При ракурсе 2 включается само; галочка — держать и на других ракурсах",
-        ).grid(row=2, column=0, columnspan=2, sticky="w", padx=4, pady=2)
-
         frm_steer = ttk.LabelFrame(self, text="Угол руля (динамические линии)")
-        frm_steer.grid(row=4, column=0, sticky="ew", **pad)
+        frm_steer.grid(row=3, column=0, sticky="ew", **pad)
         self.lbl_steer = ttk.Label(frm_steer, text="0.0°  центр")
         self.lbl_steer.grid(row=0, column=0, columnspan=3, sticky="w", padx=4)
         self.scl_steer = ttk.Scale(
@@ -332,7 +288,7 @@ class App(tk.Tk):
         frm_pic = ttk.LabelFrame(
             self, text="Картинка (цвет / контраст / яркость, 30…70)"
         )
-        frm_pic.grid(row=5, column=0, sticky="ew", **pad)
+        frm_pic.grid(row=4, column=0, sticky="ew", **pad)
         self.pic_scales: list[ttk.Scale] = []
         self.pic_labels: dict[str, ttk.Label] = {}
         mid = PIC_RAW_DEFAULT
@@ -361,7 +317,7 @@ class App(tk.Tk):
         frm_pic.columnconfigure(1, weight=1)
 
         frm_st = ttk.LabelFrame(self, text="Статус")
-        frm_st.grid(row=6, column=0, sticky="ew", **pad)
+        frm_st.grid(row=5, column=0, sticky="ew", **pad)
         self.lbl_status = ttk.Label(frm_st, text="отключено")
         self.lbl_status.grid(row=0, column=0, sticky="w", padx=4, pady=2)
         self.lbl_bap = ttk.Label(frm_st, text="DA=-  E2=-")
@@ -369,12 +325,8 @@ class App(tk.Tk):
 
         self.refresh_ports()
         self._set_controls_connected(False)
-        self.on_park_opts()
         self.after(200, self._poll_status)
         self.protocol("WM_DELETE_WINDOW", self.on_close)
-
-    def on_park_opts(self) -> None:
-        self.worker.set_park_assist(self.park_var.get(), self.ph_var.get())
 
     def refresh_ports(self) -> None:
         ports = [p.device for p in list_ports.comports()]
@@ -438,7 +390,7 @@ class App(tk.Tk):
 
     def on_view(self, code: int) -> None:
         if not self.worker.active:
-            messagebox.showinfo("Ракурсы", "Сначала запустите камеру")
+            messagebox.showinfo("Виды", "Сначала запустите камеру")
             return
         self.worker.set_view(code)
 
@@ -460,7 +412,6 @@ class App(tk.Tk):
 
     def on_picture(self, _key: str | None = None) -> None:
         vals = [clamp_picture(int(float(s.get()))) for s in self.pic_scales]
-        # порядок: цвет, контраст, яркость — значение = байт на шине
         for key, raw in zip(("color", "contrast", "brightness"), vals):
             self.pic_labels[key].configure(text=str(raw))
         if not self.worker.active:

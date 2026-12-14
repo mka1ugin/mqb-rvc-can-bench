@@ -226,13 +226,20 @@ sequenceDiagram
 
 ### Payload этого репозитория
 
-Заданы в [`rvc_can.py`](../rvc_can.py):
+Собираются **по именованным сигналам** в [`rvc_can.py`](../rvc_can.py) (не `bytes.fromhex`).
+Регрессия: `python test_rvc_can_payloads.py`.
 
-| Константа | Роль |
-|-----------|------|
-| `DB_OFF` / `DB_ON` | Gateway_72 задний ход выкл / вкл |
-| `PH_OFF` / `PH_ON` | Parkhilfe idle / PDC активен |
-| `Alive3C0` | Счётчик LE, хвостовые байты `03 00` |
+| API | Роль / сигналы |
+|-----|----------------|
+| `bap_header` / `bap_get_*` / `bap_setget_*` | BAP opcode\|LSG\|FCT (BAP_RE) |
+| `gateway72(reverse_light=)` → `DB_ON`/`OFF` | Gateway_72: `BCM1_Rueckfahrlicht_Schalter` @25 + aux @38 |
+| `parkhilfe01(...)` → `PH_ON`/`OFF` | Parkhilfe_01 (PQ KMatrix): `PH_Systemzustand`, display, тон/громкость |
+| `encode_esp10` / `Esp10` | ESP_10: Wegimpuls / Fahrtrichtung + CRC XOR=`0xAC` |
+| `encode_esp20` / `Esp20` | ESP_20: Zaehnezahl / Reifenumfang / … + CRC XOR-таблица |
+| `Alive3C0` | Klemmen_Status_01: LE-счётчик, хвост `03 00` |
+| `signed_to_3da` | Gateway_71: угол руля |
+
+**Parkhilfe PDC ON:** `PH_Systemzustand=2` (Anlage_man_akt), `PH_Display_Kundenwunsch=3` (авто) → byte7 `…68`; idle → `…60`.
 
 ---
 
@@ -247,10 +254,10 @@ sequenceDiagram
 
 | Кнопка UI | `xx` | Типичное назначение |
 |----------:|------|---------------------|
-| Ракурс 1 | `01` | Стандартный вид назад |
-| Ракурс 2 | `02` | Парковка / параллельная |
-| Ракурс 3 | `08` | Выравнивание фаркопа / прицепа |
-| Ракурс 4 | `07` | Широкий / «рыбий глаз» |
+| Вид 1 | `01` | Стандартный вид назад |
+| Вид 2 | `02` | Парковка / параллельная |
+| Вид 3 | `08` | Выравнивание фаркопа / прицепа |
+| Вид 4 | `07` | Широкий / «рыбий глаз» |
 
 Камера должна ответить тем же `xx`:
 
