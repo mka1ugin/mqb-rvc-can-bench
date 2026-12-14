@@ -19,6 +19,8 @@ from rvc_can import (
     PH_OFF,
     PH_ON,
     PIC_RAW_DEFAULT,
+    PIC_RAW_MAX,
+    PIC_RAW_MIN,
     VIEWS,
     Alive3C0,
     bap_display_off,
@@ -28,10 +30,9 @@ from rvc_can import (
     bap_setget_color,
     bap_setget_contrast,
     bap_setget_display,
-    raw_to_ui_percent,
+    clamp_picture,
     send,
     signed_to_3da,
-    ui_percent_to_raw,
 )
 
 
@@ -48,7 +49,7 @@ class CanWorker:
         self.active = False
         self.view = 0x01
         self.steer = 0  # знаковые 0.1°
-        # Картинка: сырой байт шины 0x1E..0x46 (UI 0..100)
+        # Картинка: UI = шина, 30..70 (0x1E..0x46)
         self.brightness = PIC_RAW_DEFAULT
         self.contrast = PIC_RAW_DEFAULT
         self.color = PIC_RAW_DEFAULT
@@ -57,6 +58,7 @@ class CanWorker:
         self.last_e2 = "-"
         self.status = "отключено"
         self._next_da = 0.0
+        self._mode_ru = {"reverse": "задний ход", "pdc": "PDC"}
 
     def connect(self, channel: str, bitrate: int = 500_000) -> None:
         self.disconnect()
@@ -110,12 +112,12 @@ class CanWorker:
         self._next_da = 0.0
         self.active = True
         self._push_picture(force=True)
-        self.status = f"активно ({mode})"
+        self.status = f"активно ({self._mode_ru.get(mode, mode)})"
 
     def set_picture(self, brightness: int, contrast: int, color: int) -> None:
-        self.brightness = int(brightness) & 0xFF
-        self.contrast = int(contrast) & 0xFF
-        self.color = int(color) & 0xFF
+        self.brightness = clamp_picture(brightness)
+        self.contrast = clamp_picture(contrast)
+        self.color = clamp_picture(color)
         if self.active:
             self._push_picture()
 
@@ -185,7 +187,7 @@ class CanWorker:
 class App(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
-        self.title("MQB RVC Bench")
+        self.title("MQB RVC — стенд")
         self.resizable(False, False)
         self.worker = CanWorker()
 
@@ -252,11 +254,13 @@ class App(tk.Tk):
         ttk.Label(frm_steer, text="влево ←").grid(row=2, column=0, sticky="w", padx=4)
         ttk.Label(frm_steer, text="→ вправо").grid(row=2, column=1, sticky="e", padx=4)
 
-        frm_pic = ttk.LabelFrame(self, text="Картинка (BAP: цвет / контраст / яркость)")
+        frm_pic = ttk.LabelFrame(
+            self, text="Картинка (цвет / контраст / яркость, 30…70)"
+        )
         frm_pic.grid(row=4, column=0, sticky="ew", **pad)
         self.pic_scales: list[ttk.Scale] = []
         self.pic_labels: dict[str, ttk.Label] = {}
-        mid = raw_to_ui_percent(PIC_RAW_DEFAULT)
+        mid = PIC_RAW_DEFAULT
         for row, key, title in (
             (0, "color", "Цвет"),
             (1, "contrast", "Контраст"),
@@ -265,13 +269,13 @@ class App(tk.Tk):
             ttk.Label(frm_pic, text=title, width=10).grid(
                 row=row, column=0, sticky="w", padx=4, pady=2
             )
-            lbl = ttk.Label(frm_pic, text=f"{mid}%", width=5)
+            lbl = ttk.Label(frm_pic, text=str(mid), width=4)
             lbl.grid(row=row, column=2, sticky="e", padx=4)
             self.pic_labels[key] = lbl
             scl = ttk.Scale(
                 frm_pic,
-                from_=0,
-                to=100,
+                from_=PIC_RAW_MIN,
+                to=PIC_RAW_MAX,
                 orient="horizontal",
                 length=340,
                 command=lambda _v, k=key: self.on_picture(k),
@@ -376,16 +380,16 @@ class App(tk.Tk):
         self.on_steer(0)
 
     def on_picture(self, _key: str | None = None) -> None:
-        vals = [int(float(s.get())) for s in self.pic_scales]
-        # порядок: цвет, контраст, яркость
-        for key, pct in zip(("color", "contrast", "brightness"), vals):
-            self.pic_labels[key].configure(text=f"{pct}%")
+        vals = [clamp_picture(int(float(s.get()))) for s in self.pic_scales]
+        # порядок: цвет, контраст, яркость — значение = байт на шине
+        for key, raw in zip(("color", "contrast", "brightness"), vals):
+            self.pic_labels[key].configure(text=str(raw))
         if not self.worker.active:
             return
         self.worker.set_picture(
-            brightness=ui_percent_to_raw(vals[2]),
-            contrast=ui_percent_to_raw(vals[1]),
-            color=ui_percent_to_raw(vals[0]),
+            brightness=vals[2],
+            contrast=vals[1],
+            color=vals[0],
         )
 
     def _poll_status(self) -> None:

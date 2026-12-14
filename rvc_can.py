@@ -72,37 +72,29 @@ def bap_display_off() -> bytes:
 
 
 # Картинка: SetGet 22 Dx VV 00 → Status 42 Dx VV 01
-# Диапазон шины 0x1E..0x46 ↔ UI 0..100 (проверено на RVC DF 5.x)
-PIC_RAW_MIN = 0x1E
-PIC_RAW_MAX = 0x46
-PIC_RAW_DEFAULT = 0x32  # середина
+# UI и шина — одно и то же: 30..70 (0x1E..0x46), середина 50 (0x32)
+PIC_RAW_MIN = 0x1E  # 30
+PIC_RAW_MAX = 0x46  # 70
+PIC_RAW_DEFAULT = 0x32  # 50
 
 
-def ui_percent_to_raw(pct: int) -> int:
-    pct = max(0, min(100, int(pct)))
-    span = PIC_RAW_MAX - PIC_RAW_MIN
-    return PIC_RAW_MIN + int(round(span * pct / 100.0))
-
-
-def raw_to_ui_percent(raw: int) -> int:
-    raw = max(PIC_RAW_MIN, min(PIC_RAW_MAX, int(raw)))
-    span = PIC_RAW_MAX - PIC_RAW_MIN
-    return int(round(100.0 * (raw - PIC_RAW_MIN) / span))
+def clamp_picture(value: int) -> int:
+    return max(PIC_RAW_MIN, min(PIC_RAW_MAX, int(value)))
 
 
 def bap_setget_color(raw: int) -> bytes:
     """FCT 0x17 Color — заголовок 22 D7."""
-    return bytes([0x22, 0xD7, raw & 0xFF, 0x00])
+    return bytes([0x22, 0xD7, clamp_picture(raw) & 0xFF, 0x00])
 
 
 def bap_setget_contrast(raw: int) -> bytes:
     """FCT 0x18 Contrast — заголовок 22 D8."""
-    return bytes([0x22, 0xD8, raw & 0xFF, 0x00])
+    return bytes([0x22, 0xD8, clamp_picture(raw) & 0xFF, 0x00])
 
 
 def bap_setget_brightness(raw: int) -> bytes:
     """FCT 0x19 Brightness — заголовок 22 D9."""
-    return bytes([0x22, 0xD9, raw & 0xFF, 0x00])
+    return bytes([0x22, 0xD9, clamp_picture(raw) & 0xFF, 0x00])
 
 
 class Alive3C0:
