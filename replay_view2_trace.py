@@ -112,8 +112,13 @@ def main() -> int:
     ap.add_argument(
         "--hold-slice",
         type=float,
-        default=3.0,
-        help="для hold: зациклить последние N секунд трассы (живой трафик, не голый SetGet)",
+        default=0.0,
+        help="для hold: зациклить последние N сек трассы; 0 = взять окна view02 из трассы",
+    )
+    ap.add_argument(
+        "--view2-windows-only",
+        action="store_true",
+        help="оставить только интервалы, где в машине был SetGet view=02, и крутить их",
     )
     ap.add_argument(
         "--warmup",
@@ -174,6 +179,58 @@ def main() -> int:
             f"exclude-ids={sorted(hex(x) for x in exclude)} kept {len(rows)}/{before}",
             flush=True,
         )
+
+    def view2_windows(all_rows: list[tuple[float, int, bytes]]) -> list[tuple[float, float]]:
+        """Интервалы [start,end) между SetGet DA…02 и следующим другим view."""
+        switches: list[tuple[float, int]] = []
+        for t, a, d in all_rows:
+            if (
+                a == ASG_ID
+                and len(d) >= 6
+                and d[0] == 0x22
+                and d[1] == 0xDA
+                and d[2] == 0x11
+            ):
+                switches.append((t, d[-1]))
+        wins: list[tuple[float, float]] = []
+        for i, (t, view) in enumerate(switches):
+            if view != VIEW2:
+                continue
+            t1 = switches[i + 1][0] if i + 1 < len(switches) else all_rows[-1][0]
+            # чуть раньше для контекста
+            wins.append((max(0.0, t - 0.15), t1))
+        return wins
+
+    # окна считаем по сырой трассе до only-ids? Better: from current rows if ASG present,
+    # else from full unwrap before filter — keep a copy
+    # Actually ASG always kept when only is set. Use rows before filter for windows.
+    # We already filtered — re-parse windows from unfiltered:
+    rows_for_windows = unwrap_times(raw)
+    windows = view2_windows(rows_for_windows)
+    print(
+        "view2 windows: "
+        + (", ".join(f"{a:.2f}..{b:.2f}" for a, b in windows) or "none"),
+        flush=True,
+    )
+
+    if args.view2_windows_only:
+        if not windows:
+            print("нет окон view02 в трассе", file=sys.stderr)
+            return 2
+        before = len(rows)
+        kept: list[tuple[float, int, bytes]] = []
+        # склеиваем окна в одну ленту с нулевого времени
+        acc = 0.0
+        for w0, w1 in windows:
+            seg = [(t, a, d) for t, a, d in rows if w0 <= t < w1]
+            if not seg:
+                continue
+            base = seg[0][0]
+            for t, a, d in seg:
+                kept.append((acc + (t - base), a, d))
+            acc = kept[-1][0] + 0.02
+        rows = kept
+        print(f"view2-windows-only kept {len(rows)}/{before} dur={rows[-1][0]:.2f}s", flush=True)
 
     label = args.name or "replay"
     print(
@@ -254,14 +311,26 @@ def main() -> int:
 
         if args.hold_after > 0 and rows:
             # Голый SetGet без циклических ID → снова Process stopped.
-            # Держим, зацикливая хвост трассы (живые payload/CRC/счётчики).
-            t_end_trace = rows[-1][0]
-            slice_t0 = max(0.0, t_end_trace - max(args.hold_slice, 0.2))
-            slice_rows = [(t - slice_t0, a, d) for t, a, d in rows if t >= slice_t0]
-            # На всякий случай периодически вбиваем view2
-            slice_rows.append((slice_rows[-1][0] + 0.05, ASG_ID, bytes([0x22, 0xDA, 0x11, 0x01, 0x01, VIEW2])))
+            # Держим живой кусок: либо окна view02, либо хвост (--hold-slice>0).
+            if args.hold_slice > 0:
+                t_end_trace = rows[-1][0]
+                slice_t0 = max(0.0, t_end_trace - args.hold_slice)
+                slice_rows = [(t - slice_t0, a, d) for t, a, d in rows if t >= slice_t0]
+                hold_desc = f"last {args.hold_slice:.1f}s"
+            else:
+                # весь отфильтрованный ряд (уже view2-windows, если флаг) — крутить целиком
+                t0 = rows[0][0]
+                slice_rows = [(t - t0, a, d) for t, a, d in rows]
+                hold_desc = f"full filtered ({slice_rows[-1][0]:.1f}s)"
+            slice_rows.append(
+                (
+                    slice_rows[-1][0] + 0.05,
+                    ASG_ID,
+                    bytes([0x22, 0xDA, 0x11, 0x01, 0x01, VIEW2]),
+                )
+            )
             print(
-                f"hold {args.hold_after:.0f}s: loop last {args.hold_slice:.1f}s "
+                f"hold {args.hold_after:.0f}s: loop {hold_desc} "
                 f"({len(slice_rows)} frames)  "
                 f"prior tx={state['n_tx']} view2_setget={state['n_v2']}",
                 flush=True,
